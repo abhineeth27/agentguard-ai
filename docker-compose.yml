@@ -1,0 +1,101 @@
+name: agentguard-ai
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: agentguard
+      POSTGRES_USER: agentguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agentguard-local}
+    volumes:
+      - database:/var/lib/postgresql/data
+    networks: [core]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agentguard -d agentguard"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AG_DATABASE_URL: postgresql+asyncpg://agentguard:${POSTGRES_PASSWORD:-agentguard-local}@postgres:5432/agentguard
+      AG_JWT_SECRET: ${AG_JWT_SECRET:-local-demo-replace-this-5v4aa3d2f1c0}
+      AG_DEMO: ${AG_DEMO:-true}
+      AG_COOKIE_SECURE: ${AG_COOKIE_SECURE:-false}
+      AG_OPENAI_URL: ${AG_OPENAI_URL:-}
+      AG_OPENAI_KEY: ${AG_OPENAI_KEY:-}
+      AG_OLLAMA_URL: ${AG_OLLAMA_URL:-}
+      AG_BOOTSTRAP_EMAIL: ${AG_BOOTSTRAP_EMAIL:-}
+      AG_BOOTSTRAP_PASSWORD: ${AG_BOOTSTRAP_PASSWORD:-}
+    networks: [core, egress]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready')"]
+      interval: 8s
+      timeout: 5s
+      start_period: 30s
+      retries: 8
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports: ["127.0.0.1:8080:8080"]
+    networks: [core, egress]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/ready"]
+      interval: 15s
+      timeout: 4s
+      retries: 4
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.4.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - metrics:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    networks: [core, egress]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 4s
+      retries: 4
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.0.1
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-agentguard-local}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/grafana/dashboards:/var/lib/agentguard-dashboards:ro
+    networks: [core, egress]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 4s
+      retries: 4
+    restart: unless-stopped
+
+networks:
+  core:
+    internal: true
+  egress:
+
+volumes:
+  database:
+  metrics:
+  grafana:
