@@ -128,7 +128,8 @@ test("admin configures a policy and verifies delegation depth is enforced", asyn
   await login(page, "admin");
   await page.getByRole("link", { name: "Policies", exact: true }).click();
   await page.getByRole("button", { name: "Create policy" }).click();
-  const policyName = "Fixture warning " + Date.now();
+  // A decimal timestamp can be redacted as a payment card number.
+  const policyName = "Fixture warning " + Date.now().toString(36);
   await page.getByLabel("Policy name").fill(policyName);
   await page
     .getByRole("combobox", { name: "Action", exact: true })
